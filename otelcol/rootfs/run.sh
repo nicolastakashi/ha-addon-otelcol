@@ -259,5 +259,10 @@ fi
 safe_endpoint="$(printf '%s' "$OTLP_ENDPOINT" | sed -E 's#(://)[^/@]*@#\1***@#')"
 echo "[otelcol] $(otelcol-ha --version)"
 echo "[otelcol] host.name=$HOST_NAME, exporting to $safe_endpoint:$features"
+# CI: validate the exact config this run would start (builds the pipelines, starts nothing).
+if [ -n "${OTELCOL_VALIDATE:-}" ]; then
+  # shellcheck disable=SC2086
+  exec otelcol-ha validate $gates $args
+fi
 # shellcheck disable=SC2086
 exec otelcol-ha $gates $args
