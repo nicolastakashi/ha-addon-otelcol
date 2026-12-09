@@ -72,9 +72,6 @@ jobs:
             platform: linux/amd64
           - arch: aarch64
             platform: linux/arm64
-    env:
-      # Image name matches config.yaml: ghcr.io/<owner>/{arch}-addon-otelcol:<version>
-      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.arch }}-addon-otelcol
     steps:
       - uses: actions/checkout@v4
       - id: version
@@ -87,44 +84,92 @@ jobs:
           platforms: ${{ matrix.platform }}
           build-args: BUILD_ARCH=${{ matrix.arch }}
           load: true
+          tags: otelcol-ci
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+      # The image must start with the config it ships: run.sh composes the fragments and the
+      # collector validates them (decode, Validate, build every component; nothing is started).
+      # Catches contrib config breaking changes that still compile. Runs the real binary
+      # (QEMU on aarch64). Option sets: every feature on with each exporter, and the defaults.
+      - name: Validate collector config (run.sh + otelcol-ha validate)
+        run: |
+          d="$RUNNER_TEMP/options"; mkdir -p "$d"
+          jq '.otlp_protocol = "http"' otelcol/tests/ci_options.json > "$d/all-http.json"
+          jq '.otlp_protocol = "grpc"' otelcol/tests/ci_options.json > "$d/all-grpc.json"
+          yq -o json '.options | .otlp_endpoint = "http://otlp.invalid:4318"' otelcol/config.yaml > "$d/defaults.json"
+          for f in "$d"/*.json; do
+            echo "::group::$(basename "$f")"
+            docker run --rm --platform ${{ matrix.platform }} \
+              -e OTELCOL_VALIDATE=1 -e SUPERVISOR_TOKEN=ci \
+              -v "$f:/data/options.json:ro" otelcol-ci
+            echo "::endgroup::"
+          done
+
+  # Runs only after every arch built and validated, so a version is never published for one
+  # arch only. A published version is immutable: merges without a version bump (e.g. Renovate)
+  # wait on main and ship with the next release.
+  publish:
+    needs: [semconv, build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+          - arch: aarch64
+            platform: linux/arm64
+    concurrency:
+      group: publish-${{ matrix.arch }}
+      cancel-in-progress: false
+    env:
+      # Image name matches config.yaml: ghcr.io/<owner>/{arch}-addon-otelcol:<version>
+      REPO: ${{ github.repository_owner }}/${{ matrix.arch }}-addon-otelcol
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: echo "version=$(yq -r .version otelcol/config.yaml)" >> "$GITHUB_OUTPUT"
+      # 404: not published yet. 200: already published, skip. Anything else (auth, 5xx,
+      # rate limit): fail, never overwrite on doubt.
+      - id: published
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          token="$(curl -fsS -u "${{ github.actor }}:$GH_TOKEN" "https://ghcr.io/token?scope=repository:$REPO:pull" | jq -er .token)"
+          code="$(curl -sS -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+            "https://ghcr.io/v2/$REPO/manifests/$VERSION")"
+          case "$code" in
+            404) echo "push=true" >> "$GITHUB_OUTPUT" ;;
+            200) echo "push=false" >> "$GITHUB_OUTPUT"
+                 echo "::notice::ghcr.io/$REPO:$VERSION is already published; bump version in otelcol/config.yaml to release." ;;
+            *)   echo "::error::ghcr.io/$REPO:$VERSION lookup returned HTTP $code"; exit 1 ;;
+          esac
+      - if: steps.published.outputs.push == 'true'
+        uses: docker/setup-qemu-action@v3
+      - if: steps.published.outputs.push == 'true'
+        uses: docker/setup-buildx-action@v3
+      - if: steps.published.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Same inputs as the build job: served from its cache (the validated layers).
+      - if: steps.published.outputs.push == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: otelcol
+          platforms: ${{ matrix.platform }}
+          build-args: BUILD_ARCH=${{ matrix.arch }}
+          push: true
           labels: |
             io.hass.type=addon
             io.hass.arch=${{ matrix.arch }}
             io.hass.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           tags: |
-            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
-            ${{ env.IMAGE }}:latest
+            ghcr.io/${{ env.REPO }}:${{ steps.version.outputs.version }}
+            ghcr.io/${{ env.REPO }}:latest
           cache-from: type=gha,scope=${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
-      # The image must start with the config it ships: run.sh composes every fragment
-      # (all features on, both exporters) and the collector validates it. Catches contrib
-      # config breaking changes that still compile. Runs the real binary (QEMU on aarch64).
-      - name: Validate collector config (run.sh + otelcol-ha validate)
-        run: |
-          for proto in http grpc; do
-            jq --arg p "$proto" '.otlp_protocol = $p' otelcol/tests/ci_options.json > "$RUNNER_TEMP/options.json"
-            docker run --rm --platform ${{ matrix.platform }} \
-              -e OTELCOL_VALIDATE=1 -e SUPERVISOR_TOKEN=ci \
-              -v "$RUNNER_TEMP/options.json:/data/options.json:ro" \
-              "$IMAGE:${{ steps.version.outputs.version }}"
-          done
-      - name: Log in to GHCR
-        if: github.event_name == 'push'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      # A published version is immutable: merges without a version bump (e.g. Renovate)
-      # wait on main and ship with the next release.
-      - name: Push (only a version that is not published yet)
-        if: github.event_name == 'push'
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          if docker manifest inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
-            echo "::notice::$IMAGE:$VERSION is already published; bump version in otelcol/config.yaml to release."
-          else
-            docker push --all-tags "$IMAGE"
-          fi
