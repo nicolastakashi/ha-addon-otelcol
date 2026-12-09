@@ -179,8 +179,9 @@ install_integration() {
   fi
   # create_entry on the first success, abort "single_instance_allowed" afterwards. Until Core
   # has loaded the integration the flow fails or aborts for another reason; retry.
+  # -n + input: a failed request (empty output) must fail too; jq 1.6 -e exits 0 on empty input.
   ( until core_post config/config_entries/flow "{\"handler\": \"$1\"}" 2>/dev/null \
-        | jq -e '.type == "create_entry" or (.type == "abort" and
+        | jq -en 'input | .type == "create_entry" or (.type == "abort" and
                  (.reason == "single_instance_allowed" or .reason == "already_configured"))' \
         >/dev/null 2>&1; do sleep 30; done
     echo "[otelcol] $2 integration is set up." ) &
@@ -259,5 +260,10 @@ fi
 safe_endpoint="$(printf '%s' "$OTLP_ENDPOINT" | sed -E 's#(://)[^/@]*@#\1***@#')"
 echo "[otelcol] $(otelcol-ha --version)"
 echo "[otelcol] host.name=$HOST_NAME, exporting to $safe_endpoint:$features"
+# CI: validate the exact config this run would start (builds the pipelines, starts nothing).
+if [ -n "${OTELCOL_VALIDATE:-}" ]; then
+  # shellcheck disable=SC2086
+  exec otelcol-ha validate $gates $args
+fi
 # shellcheck disable=SC2086
 exec otelcol-ha $gates $args
