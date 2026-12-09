@@ -48,6 +48,9 @@ jobs:
       - name: Collector config checks (traceback recombine, pipeline names)
         working-directory: otelcol/tests/recombine
         run: go test ./...
+      - name: CI scripts
+        working-directory: scripts
+        run: go vet ./... && go test ./...
       - name: Health sensors parser check
         working-directory: .
         run: |
@@ -87,23 +90,15 @@ jobs:
           tags: otelcol-ci
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
-      # The image must start with the config it ships: run.sh composes the fragments and the
-      # collector validates them (decode, Validate, build every component; nothing is started).
-      # Catches contrib config breaking changes that still compile. Runs the real binary
-      # (QEMU on aarch64). Option sets: every feature on with each exporter, and the defaults.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: scripts/go.mod
+          cache-dependency-path: scripts/go.sum
+      # The image must start with the config it ships (scripts/validateconfig). Runs the real
+      # binary (QEMU on aarch64).
       - name: Validate collector config (run.sh + otelcol-ha validate)
-        run: |
-          d="$RUNNER_TEMP/options"; mkdir -p "$d"
-          jq '.otlp_protocol = "http"' otelcol/tests/ci_options.json > "$d/all-http.json"
-          jq '.otlp_protocol = "grpc"' otelcol/tests/ci_options.json > "$d/all-grpc.json"
-          yq -o json '.options | .otlp_endpoint = "http://otlp.invalid:4318"' otelcol/config.yaml > "$d/defaults.json"
-          for f in "$d"/*.json; do
-            echo "::group::$(basename "$f")"
-            docker run --rm --platform ${{ matrix.platform }} \
-              -e OTELCOL_VALIDATE=1 -e SUPERVISOR_TOKEN=ci \
-              -v "$f:/data/options.json:ro" otelcol-ci
-            echo "::endgroup::"
-          done
+        working-directory: scripts
+        run: go run ./validateconfig -image otelcol-ci -platform ${{ matrix.platform }} -addon ../otelcol
 
   # Runs only after every arch built and validated, so a version is never published for one
   # arch only. A published version is immutable: merges without a version bump (e.g. Renovate)
@@ -129,23 +124,16 @@ jobs:
       - uses: actions/checkout@v4
       - id: version
         run: echo "version=$(yq -r .version otelcol/config.yaml)" >> "$GITHUB_OUTPUT"
-      # 404: not published yet. 200: already published, skip. Anything else (auth, 5xx,
-      # rate limit): fail, never overwrite on doubt.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: scripts/go.mod
+          cache-dependency-path: scripts/go.sum
+      # push=true only when the tag is missing; fails on any doubt (scripts/ghcrpublished).
       - id: published
+        working-directory: scripts
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          token="$(curl -fsS -u "${{ github.actor }}:$GH_TOKEN" "https://ghcr.io/token?scope=repository:$REPO:pull" | jq -er .token)"
-          code="$(curl -sS -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $token" \
-            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' \
-            "https://ghcr.io/v2/$REPO/manifests/$VERSION")"
-          case "$code" in
-            404) echo "push=true" >> "$GITHUB_OUTPUT" ;;
-            200) echo "push=false" >> "$GITHUB_OUTPUT"
-                 echo "::notice::ghcr.io/$REPO:$VERSION is already published; bump version in otelcol/config.yaml to release." ;;
-            *)   echo "::error::ghcr.io/$REPO:$VERSION lookup returned HTTP $code"; exit 1 ;;
-          esac
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: go run ./ghcrpublished "$REPO" "${{ steps.version.outputs.version }}"
       - if: steps.published.outputs.push == 'true'
         uses: docker/setup-qemu-action@v3
       - if: steps.published.outputs.push == 'true'
