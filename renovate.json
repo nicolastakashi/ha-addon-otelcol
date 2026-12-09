@@ -1,0 +1,50 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "schedule": ["on tuesday"],
+  "labels": ["dependencies"],
+  "postUpdateOptions": ["gomodTidy"],
+  "ocb": {
+    "managerFilePatterns": ["/(^|/)builder-config\\.ya?ml$/"]
+  },
+  "ignoreDeps": [
+    "github.com/nicolastakashi/ha-addon-otelcol/otelcol/collector/receiver/homeassistantreceiver"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "OCB binary in the Dockerfile",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": ["ARG OCB_VERSION=(?<currentValue>\\S+)"],
+      "depNameTemplate": "go.opentelemetry.io/collector/cmd/builder",
+      "datasourceTemplate": "go",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Weaver CLI downloaded in CI",
+      "managerFilePatterns": ["/^\\.github/workflows/.+\\.ya?ml$/"],
+      "matchStrings": ["open-telemetry/weaver/releases/download/(?<currentValue>v[^/]+)/"],
+      "depNameTemplate": "open-telemetry/weaver",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Collector core + contrib + OCB move together (ocb manifest, Dockerfile, go.mod)",
+      "groupName": "opentelemetry-collector",
+      "matchPackageNames": [
+        "go.opentelemetry.io/collector{/,}**",
+        "github.com/open-telemetry/opentelemetry-collector-contrib{/,}**"
+      ]
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions"
+    },
+    {
+      "matchManagers": ["dockerfile"],
+      "groupName": "dockerfile"
+    }
+  ]
+}
