@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.3
+
+### Fixed
+
+- The OTel Profiler and OTel Logs integrations could log "integration is set up" without
+  their config entry being created: a failed request (Core not up yet, or not restarted after
+  the install) counted as success, so the add-on stopped retrying
+
 ## 0.17.2
 
 ### Fixed
