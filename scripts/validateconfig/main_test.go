@@ -8,7 +8,7 @@ func TestOptionSets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"all-http": "http", "all-grpc": "grpc", "defaults": "http"}
+	want := map[string]string{"all-http": "http", "all-grpc": "grpc", "defaults": "http", "http-path": "http"}
 	if len(sets) != len(want) {
 		t.Fatalf("got %d sets, want %d", len(sets), len(want))
 	}

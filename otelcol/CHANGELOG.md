@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.4
+
+### Fixed
+
+- The add-on did not start when the OTLP endpoint has a path, such as Dynatrace
+  `https://<tenant>/api/v2/otlp`, even with `otlp_protocol: http`: both exporters were
+  configured and the collector validates the unused gRPC one, which needs `host:port`
+  ("missing port in address"). Only the selected exporter is configured now
+- CI validates an http endpoint with a path and no port
+
 ## 0.17.3
 
 ### Fixed
