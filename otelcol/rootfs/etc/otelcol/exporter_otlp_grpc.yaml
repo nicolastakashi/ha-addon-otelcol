@@ -1,0 +1,17 @@
+# Exporter for otlp_protocol: grpc. run.sh loads only this file or
+# exporter_otlp_http.yaml. Keep the settings of both files in sync.
+exporters:
+  otlp_grpc:
+    endpoint: "${env:OTLP_ENDPOINT}"
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+    # Batching happens inside the persistent queue (no in-memory batch
+    # processor), so a restart does not lose a pending batch.
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      sizer: bytes
+      # ponytail: fixed 200 MB cap on disk; make it an option if someone needs more.
+      queue_size: 200000000
+      batch: {}
