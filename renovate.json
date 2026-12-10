@@ -1,0 +1,74 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver"],
+  "schedule": ["on tuesday"],
+  "labels": ["dependencies"],
+  "postUpdateOptions": ["gomodTidy"],
+  "minimumReleaseAge": "3 days",
+  "ignorePaths": ["**/node_modules/**", "**/bower_components/**", "**/vendor/**"],
+  "ocb": {
+    "managerFilePatterns": ["/(^|/)builder-config\\.ya?ml$/"]
+  },
+  "ignoreDeps": [
+    "github.com/nicolastakashi/ha-addon-otelcol/otelcol/collector/receiver/homeassistantreceiver"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "OCB binary in the Dockerfile",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": ["ARG OCB_VERSION=(?<currentValue>\\S+)"],
+      "depNameTemplate": "go.opentelemetry.io/collector/cmd/builder",
+      "datasourceTemplate": "go",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Weaver CLI downloaded in CI",
+      "managerFilePatterns": ["/^\\.github/workflows/.+\\.ya?ml$/"],
+      "matchStrings": ["open-telemetry/weaver/releases/download/(?<currentValue>v[^/]+)/"],
+      "depNameTemplate": "open-telemetry/weaver",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Automerge non-major updates once CI (required checks on main) is green",
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "automerge": true
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions"
+    },
+    {
+      "matchManagers": ["dockerfile"],
+      "groupName": "dockerfile"
+    },
+    {
+      "description": "Collector core + contrib + OCB move together (ocb manifest, Dockerfile, go.mod). Core ships days before contrib: wait so both land in one PR",
+      "groupName": "opentelemetry-collector",
+      "minimumReleaseAge": "5 days",
+      "matchPackageNames": [
+        "go.opentelemetry.io/collector{/,}**",
+        "github.com/open-telemetry/opentelemetry-collector-contrib{/,}**"
+      ]
+    },
+    {
+      "description": "A collector release can need a newer Go: the build image moves with it, and a toolchain change is reviewed by hand",
+      "groupName": "opentelemetry-collector",
+      "minimumReleaseAge": "5 days",
+      "matchDepNames": ["golang"],
+      "automerge": false
+    },
+    {
+      "description": "Reviewed by hand: majors, and Weaver (changes generated code and docs)",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
+    {
+      "matchDepNames": ["open-telemetry/weaver"],
+      "automerge": false
+    }
+  ]
+}
