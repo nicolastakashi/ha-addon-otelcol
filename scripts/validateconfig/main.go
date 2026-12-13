@@ -3,8 +3,8 @@
 // the config fragments and runs `otelcol-ha validate` (decode, Validate, build every
 // component; nothing is started).
 //
-// Option sets: every feature on (otelcol/tests/ci_options.json) with each exporter, and
-// the defaults from otelcol/config.yaml.
+// Option sets: every feature on (otelcol/tests/ci_options.json) with each exporter, the
+// defaults from otelcol/config.yaml, and http with an endpoint that has a path and no port.
 //
 //	go run ./validateconfig -image otelcol-ci -platform linux/amd64 -addon ../otelcol
 package main
@@ -87,7 +87,11 @@ func optionSets(addon string) ([]optionSet, error) {
 
 	http, grpc := maps.Clone(all), maps.Clone(all)
 	http["otlp_protocol"], grpc["otlp_protocol"] = "http", "grpc"
-	return []optionSet{{"all-http", http}, {"all-grpc", grpc}, {"defaults", defaults}}, nil
+	// OTLP/HTTP base URL with a path and no port (Dynatrace /api/v2/otlp, Grafana Cloud /otlp):
+	// valid for http, but not for the gRPC exporter, which must then not be configured at all.
+	httpPath := maps.Clone(http)
+	httpPath["otlp_endpoint"] = "https://otlp.invalid/api/v2/otlp"
+	return []optionSet{{"all-http", http}, {"all-grpc", grpc}, {"defaults", defaults}, {"http-path", httpPath}}, nil
 }
 
 func fail(err error) {

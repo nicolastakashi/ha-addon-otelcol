@@ -85,7 +85,7 @@ esac
 HA_VERSION="$ha_version"; OS_VERSION="$os_version"
 export HA_VERSION OS_VERSION
 jq --arg host "$HOST_NAME" --arg ver "$ha_version" --arg osver "$os_version" \
-   --arg os "$os_description" --arg arch "$arch" --arg ca "$ca_file" '
+   --arg os "$os_description" --arg arch "$arch" --arg ca "$ca_file" --arg exp "$OTLP_EXPORTER" '
   def esc: tostring | gsub("\\$"; "$$");
   def attr(k; v): {key: k, value: (v | esc), action: "upsert"};
   def opt(k; v): if v != "" then [attr(k; v)] else [] end;
@@ -114,10 +114,10 @@ jq --arg host "$HOST_NAME" --arg ver "$ha_version" --arg osver "$os_version" \
        tls: ({insecure: (.otlp_endpoint | startswith("http://")),
               insecure_skip_verify: (.otlp_tls_insecure_skip_verify // false)}
              + (if $ca != "" then {ca_file: $ca} else {} end))}
-      | {otlp_http: ., otlp_grpc: .})
+      | {($exp): .})
   }' "$OPTS" > /tmp/generated.yaml
 
-args="--config $CONF/base.yaml --config /tmp/generated.yaml"
+args="--config $CONF/base.yaml --config $CONF/exporter_$OTLP_EXPORTER.yaml --config /tmp/generated.yaml"
 features=""
 if [ "$(opt .logs)" = "true" ]; then
   args="$args --config $CONF/logs.yaml"; features="$features logs"
